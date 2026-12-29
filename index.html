@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>For you</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;touch-action:none}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x000000);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 100);
+camera.position.set(0, 0, 8.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, -1.4, 0);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.0;
+controls.minDistance = 0.4;
+controls.maxDistance = 18;
+controls.update();
+
+// Texture: the words I love you, bright on a dark ground, so every strip is solid
+const cv = document.createElement('canvas');
+cv.width = 1024; cv.height = 128;
+const g = cv.getContext('2d');
+g.fillStyle = '#3a3a3a';
+g.fillRect(0, 0, 1024, 128);
+g.fillStyle = '#ffffff';
+g.font = 'bold 86px Georgia, serif';
+g.textBaseline = 'middle';
+g.fillText('I love you   ', 8, 68);
+const tex = new THREE.CanvasTexture(cv);
+tex.wrapS = THREE.RepeatWrapping;
+tex.colorSpace = THREE.SRGBColorSpace;
+tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const ASPECT = 8;
+
+class Builder {
+  constructor() { this.pos = []; this.uv = []; this.col = []; this.idx = []; }
+  strip(fn, segs, color, shade) {
+    const a = fn(0.5, -1), b = fn(0.5, 1);
+    const width = Math.max(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), 0.002);
+    let len = 0, prev = fn(0, 0);
+    for (let i = 1; i <= segs; i++) {
+      const p = fn(i / segs, 0);
+      len += Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]);
+      prev = p;
+    }
+    const tiles = len / (width * ASPECT), off = rnd() * 4, jit = 0.88 + rnd() * 0.24;
+    const base = this.pos.length / 3;
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs, k = (shade ? shade(u) : 1) * jit;
+      for (const s of [-1, 1]) {
+        this.pos.push(...fn(u, s));
+        this.uv.push(u * tiles + off, s < 0 ? 0 : 1);
+        this.col.push(color.r * k, color.g * k, color.b * k);
+      }
+    }
+    for (let i = 0; i < segs; i++) {
+      const k = base + i * 2;
+      this.idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+  }
+  mesh() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    geo.setIndex(this.idx);
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, side: THREE.DoubleSide }));
+  }
+}
+
+// A curved sheet (petal, leaf or sepal) filled edge to edge with lines of text
+function surface(b, o) {
+  const N = 64, outA = [o.out0 || 0], upA = [0];
+  for (let i = 0; i < N; i++) {
+    const s = (i + 0.5) / N;
+    const a = o.t0 + o.c * s + (o.lip || 0) * Math.pow(Math.max(0, s - 0.6) / 0.4, 2);
+    outA.push(outA[i] + o.R / N * Math.sin(a));
+    upA.push(upA[i] + o.R / N * Math.cos(a));
+  }
+  const at = (arr, u) => { const f = u * N, i = Math.min(N - 1, Math.floor(f)); return arr[i] + (arr[i + 1] - arr[i]) * (f - i); };
+  const cp = Math.cos(o.psi), sp = Math.sin(o.psi), wr = o.wrap || 0;
+  const P = (u, v) => {
+    const x = v * o.W * o.width(u);
+    const out = Math.max(at(outA, u) + (o.bend || 0) * x * x, 0.001);
+    const up = at(upA, u) + (o.fold || 0) * Math.abs(x) + (o.wave || 0) * u * u * Math.sin(v * 2.6 + o.psi * 5);
+    const th = x / Math.max(out, 0.25);
+    const sx = out * cp - x * sp, sz = out * sp + x * cp;
+    const wx = out * Math.cos(o.psi + th), wz = out * Math.sin(o.psi + th);
+    return [o.ox + sx + (wx - sx) * wr, o.oy + up, o.oz + sz + (wz - sz) * wr];
+  };
+  for (let i = 0; i < o.lines; i++) {
+    const vi = -1 + (2 * i + 1) / o.lines, dv = 0.97 / o.lines;
+    b.strip((u, s) => P(u, vi + s * dv), o.segs || 28, o.color, o.shade);
+  }
+}
+
+const petalW = u => Math.pow(Math.sin(Math.PI * (0.04 + 0.92 * Math.pow(u, 0.85))), 0.5) * (0.35 + 0.65 * Math.min(1, u * 3));
+const leafW = u => Math.pow(Math.sin(Math.PI * Math.pow(u, 0.7)), 0.8);
+
+// The rose head: rings of petals, tight in the middle, opening outward
+const head = new Builder();
+const rings = [
+  { n: 3, R: 0.75, W: 0.5,  t0: 0.3,  c: 0.4, lip: 0,   wrap: 1,    bend: 0,   out0: 0.02, y0: 0,     wave: 0 },
+  { n: 4, R: 0.95, W: 0.55, t0: 0.35, c: 0.6, lip: 0,   wrap: 1,    bend: 0.1, out0: 0.05, y0: -0.05, wave: 0 },
+  { n: 5, R: 1.1,  W: 0.65, t0: 0.5,  c: 0.8, lip: 0.2, wrap: 0.85, bend: 0.2, out0: 0.08, y0: -0.12, wave: 0.02 },
+  { n: 6, R: 1.25, W: 0.75, t0: 0.7,  c: 0.9, lip: 0.5, wrap: 0.65, bend: 0.3, out0: 0.12, y0: -0.2,  wave: 0.04 },
+  { n: 7, R: 1.4,  W: 0.85, t0: 0.9,  c: 1.0, lip: 0.8, wrap: 0.5,  bend: 0.4, out0: 0.16, y0: -0.3,  wave: 0.05 },
+  { n: 7, R: 1.5,  W: 0.9,  t0: 1.1,  c: 1.0, lip: 1.1, wrap: 0.4,  bend: 0.5, out0: 0.2,  y0: -0.4,  wave: 0.06 }
+];
+rings.forEach((r, j) => {
+  const col = new THREE.Color(0.75 + 0.25 * (j / 5), 0.02, 0.06);
+  for (let p = 0; p < r.n; p++) {
+    surface(head, Object.assign({}, r, {
+      ox: 0, oy: r.y0, oz: 0,
+      psi: j * 0.9 + p * Math.PI * 2 / r.n + rnd() * 0.2,
+      lines: 18, segs: 28, width: petalW, color: col,
+      shade: u => 0.3 + 0.7 * Math.pow(u, 0.6)
+    }));
+  }
+});
+
+// Green sepals under the head
+const green = new THREE.Color(0.08, 0.6, 0.16);
+for (let p = 0; p < 5; p++) {
+  surface(head, {
+    ox: 0, oy: -0.3, oz: 0, psi: p * Math.PI * 2 / 5 + 0.3,
+    R: 0.9, W: 0.14, t0: 1.8, c: 0.4, lip: 0, wrap: 0, bend: 0, fold: 0.2, out0: 0.12,
+    lines: 6, segs: 20, width: leafW, color: green, shade: u => 0.6 + 0.4 * u
+  });
+}
+
+// Stem and leaves
+const plant = new Builder();
+const sx = u => 1.2 * u - 1.9 * u * u;
+const sy = u => -4 * u;
+function stemPt(u, a) {
+  const tx = 1.2 - 3.8 * u, ty = -4, l = Math.hypot(tx, ty);
+  const nx = -ty / l, ny = tx / l, r = 0.11 + 0.03 * u;
+  return [sx(u) + r * Math.sin(a) * nx, sy(u) + r * Math.sin(a) * ny, r * Math.cos(a)];
+}
+const stemCol = new THREE.Color(0.07, 0.55, 0.14);
+for (let k = 0; k < 16; k++) {
+  const a0 = k / 16 * Math.PI * 2, da = Math.PI / 16 * 0.97;
+  plant.strip((u, s) => stemPt(u, a0 + s * da), 40, stemCol, () => 0.85);
+}
+[[0.25, 0.3, 1.6], [0.4, 3.3, 1.8], [0.55, 1.7, 1.5], [0.7, 4.7, 1.7]].forEach(([u0, psi, R]) => {
+  surface(plant, {
+    ox: sx(u0), oy: sy(u0), oz: 0, psi,
+    R, W: 0.62, t0: 1.25, c: 0.9, lip: 0, wrap: 0, bend: 0, fold: 0.25, out0: 0.08, wave: 0.03,
+    lines: 14, segs: 30, width: leafW, color: new THREE.Color(0.08, 0.55 + rnd() * 0.1, 0.15),
+    shade: u => 0.55 + 0.45 * u
+  });
+});
+
+const headMesh = head.mesh();
+const group = new THREE.Group();
+group.add(headMesh);
+group.rotation.z = 0.3;
+scene.add(group);
+scene.add(plant.mesh());
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
