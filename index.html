@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>English countryside</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#9fc4e8}canvas{display:block;touch-action:none}</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+let seed=2024;
+const rnd=()=>{seed=(seed*16807)%2147483647;return (seed-1)/2147483646};
+const rr=(a,b)=>a+(b-a)*rnd();
+const pick=a=>a[Math.floor(rnd()*a.length)];
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0xa9c9e6);
+scene.fog=new THREE.Fog(0xb7cfe4,150,700);
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.5,2000);
+camera.position.set(-90,60,120);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,0,0);
+controls.maxPolarAngle=Math.PI*.49;
+controls.enableDamping=true;
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+
+scene.add(new THREE.HemisphereLight(0xcfe3ff,0x5a6b3a,.9));
+const sun=new THREE.DirectionalLight(0xfff0d8,2.2);
+sun.position.set(-120,160,80);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+const sc=sun.shadow.camera;sc.left=-200;sc.right=200;sc.top=200;sc.bottom=-200;sc.near=10;sc.far=600;
+scene.add(sun);
+
+function canvasTex(w,h,draw,repeat){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  draw(c.getContext('2d'),w,h);
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=4;
+  if(repeat)t.repeat.set(repeat[0],repeat[1]);
+  return t;
+}
+function grassTex(h,s,l,rep){
+  return canvasTex(256,256,(g,w,hh)=>{
+    g.fillStyle=`hsl(${h},${s}%,${l}%)`;g.fillRect(0,0,w,hh);
+    for(let i=0;i<6000;i++){
+      g.fillStyle=`hsla(${h+rr(-12,12)},${s}%,${l+rr(-14,14)}%,.5)`;
+      g.fillRect(rr(0,w),rr(0,hh),rr(1,2),rr(2,6));
+    }
+  },rep);
+}
+function plowTex(rep){
+  return canvasTex(128,128,(g,w,h)=>{
+    g.fillStyle='#6b4a2a';g.fillRect(0,0,w,h);
+    for(let y=0;y<h;y+=6){g.fillStyle=y%12?'rgba(40,25,10,.35)':'rgba(150,110,60,.25)';g.fillRect(0,y,w,3)}
+  },rep);
+}
+function cropTex(col,rep){
+  return canvasTex(128,128,(g,w,h)=>{
+    g.fillStyle=col;g.fillRect(0,0,w,h);
+    for(let x=0;x<w;x+=5){g.fillStyle='rgba(0,0,0,.18)';g.fillRect(x,0,2,h)}
+  },rep);
+}
+function stoneWallTex(){
+  return canvasTex(128,64,(g,w,h)=>{
+    g.fillStyle='#9a8d78';g.fillRect(0,0,w,h);
+    for(let i=0;i<70;i++){
+      g.fillStyle=`hsl(35,${rr(8,20)}%,${rr(35,62)}%)`;
+      g.fillRect(rr(0,w),rr(0,h),rr(8,22),rr(6,13));
+    }
+  });
+}
+function roadTex(){
+  return canvasTex(128,128,(g,w,h)=>{
+    g.fillStyle='#3c3d40';g.fillRect(0,0,w,h);
+    for(let i=0;i<1800;i++){g.fillStyle=`rgba(${rr(70,150)|0},${rr(70,150)|0},${rr(70,150)|0},.14)`;g.fillRect(rr(0,w),rr(0,h),1.5,1.5)}
+  });
+}
+
+// ---------- terrain: the height is one function, so everything can sit on it ----------
+const FLAT_R=90;
+function smooth(a,b,x){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
+function height(x,z){
+  const r=Math.hypot(x,z);
+  const hills=6*Math.sin(x*.012)*Math.cos(z*.010)+4*Math.sin(x*.027+z*.019)+2*Math.cos(z*.04-x*.02);
+  return hills*smooth(FLAT_R,260,r);
+}
+const SIZE=1400,SEG=200;
+const tg=new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG);
+tg.rotateX(-Math.PI/2);
+const tp=tg.attributes.position;
+for(let i=0;i<tp.count;i++)tp.setY(i,height(tp.getX(i),tp.getZ(i)));
+tg.computeVertexNormals();
+const terrainMat=new THREE.MeshStandardMaterial({map:grassTex(95,45,34,[120,120]),roughness:1});
+const terrain=new THREE.Mesh(tg,terrainMat);terrain.receiveShadow=true;scene.add(terrain);
+
+// ---------- lanes: winding single-track roads that follow the ground ----------
+function ribbonOnGround(points,width,mat,lift,uvScale){
+  const curve=new THREE.CatmullRomCurve3(points);
+  const steps=Math.ceil(curve.getLength()/3);
+  const pos=[],uv=[],idx=[];
+  for(let i=0;i<=steps;i++){
+    const t=i/steps,p=curve.getPoint(t),d=curve.getTangent(t);
+    const nx=-d.z,nz=d.x,n=Math.hypot(nx,nz)||1;
+    for(const s of [-1,1]){
+      const x=p.x+nx/n*s*width/2,z=p.z+nz/n*s*width/2;
+      pos.push(x,height(x,z)+lift,z);
+    }
+    uv.push(0,t*uvScale,1,t*uvScale);
+    if(i<steps){const a=i*2;idx.push(a,a+2,a+1,a+1,a+2,a+3)}
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);g.computeVertexNormals();
+  const m=new THREE.Mesh(g,mat);m.receiveShadow=true;scene.add(m);
+  return curve;
+}
+const roadMat=new THREE.MeshStandardMaterial({map:roadTex(),roughness:.92});
+const vergeMat=new THREE.MeshStandardMaterial({map:grassTex(90,40,26,[1,30]),roughness:1});
+const lanes=[
+  [[-600,0,60],[-420,0,10],[-250,0,70],[-90,0,20],[0,0,40],[120,0,0],[260,0,60],[430,0,10],[600,0,50]],
+  [[-250,0,70],[-290,0,200],[-240,0,340],[-300,0,480]],
+  [[120,0,0],[170,0,-130],[130,0,-260],[190,0,-420]],
+  [[-90,0,20],[-110,0,-110],[-60,0,-230],[-100,0,-380]],
+  [[260,0,60],[330,0,180],[300,0,320],[360,0,460]]
+].map(l=>l.map(p=>new THREE.Vector3(...p)));
+const laneCurves=lanes.map(l=>{
+  ribbonOnGround(l,9,vergeMat,.02,40);
+  return ribbonOnGround(l,5,roadMat,.05,60);
+});
+function nearLane(x,z,margin){
+  for(const c of laneCurves){
+    for(let i=0;i<=60;i++){
+      const p=c.getPoint(i/60);
+      if((p.x-x)**2+(p.z-z)**2<margin*margin)return true;
+    }
+  }
+  return false;
+}
+
+// ---------- field patchwork: each field has its own colour or crop ----------
+const fieldMats=[
+  new THREE.MeshStandardMaterial({map:grassTex(92,48,38,[10,10]),roughness:1}),
+  new THREE.MeshStandardMaterial({map:grassTex(80,50,42,[10,10]),roughness:1}),
+  new THREE.MeshStandardMaterial({map:cropTex('#c9b24a',[12,12]),roughness:1}),
+  new THREE.MeshStandardMaterial({map:plowTex([10,10]),roughness:1}),
+  new THREE.MeshStandardMaterial({map:cropTex('#6c9a3a',[12,12]),roughness:1}),
+  new THREE.MeshStandardMaterial({map:grassTex(100,40,30,[10,10]),roughness:1})
+];
+const hedgeMat=new THREE.MeshStandardMaterial({map:grassTex(105,50,18,[6,1]),roughness:1});
+const wallMat=new THREE.MeshStandardMaterial({map:stoneWallTex(),roughness:1});
+const woodMat=new THREE.MeshStandardMaterial({color:0x5a3d25,roughness:.85});
+
+function fieldPatch(cx,cz,w,d,rot,mat){
+  const nx=Math.max(2,Math.ceil(w/10)),nz=Math.max(2,Math.ceil(d/10));
+  const pos=[],uv=[],idx=[];
+  const c=Math.cos(rot),s=Math.sin(rot);
+  for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++){
+    const lx=(i/nx-.5)*w,lz=(j/nz-.5)*d;
+    const x=cx+lx*c-lz*s,z=cz+lx*s+lz*c;
+    pos.push(x,height(x,z)+.06,z);uv.push(i/nx,j/nz);
+  }
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+    const a=j*(nx+1)+i;idx.push(a,a+nx+1,a+1,a+1,a+nx+1,a+nx+2);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);g.computeVertexNormals();
+  const m=new THREE.Mesh(g,mat);m.receiveShadow=true;scene.add(m);
+}
+function boundary(x0,z0,x1,z1,kind){
+  const len=Math.hypot(x1-x0,z1-z0),n=Math.ceil(len/4);
+  const ang=Math.atan2(x1-x0,z1-z0);
+  const mat=kind==='wall'?wallMat:hedgeMat;
+  const hgt=kind==='wall'?1.1:rr(1.4,2.0),wid=kind==='wall'?.55:1.3;
+  for(let i=0;i<n;i++){
+    const t=(i+.5)/n,x=x0+(x1-x0)*t,z=z0+(z1-z0)*t;
+    if(nearLane(x,z,7))continue;
+    const b=new THREE.Mesh(new THREE.BoxGeometry(wid,hgt,len/n+.1),mat);
+    b.position.set(x,height(x,z)+hgt/2,z);b.rotation.y=ang;b.castShadow=true;scene.add(b);
+  }
+}
+function tree(x,z,s,kind){
+  const g=new THREE.Group();
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.25*s,.45*s,3.2*s,6),woodMat);
+  trunk.position.y=1.6*s;trunk.castShadow=true;g.add(trunk);
+  const hue=kind==='birch'?.20:rr(.24,.34);
+  const lm=new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(hue,.5,rr(.22,.34)),roughness:1,flatShading:true});
+  const blobs=kind==='pine'?4:3;
+  for(let k=0;k<blobs;k++){
+    const geo=kind==='pine'?new THREE.ConeGeometry(rr(1.5,2.2)*s,rr(2.4,3.2)*s,7):new THREE.IcosahedronGeometry(rr(1.6,2.5)*s,0);
+    const b=new THREE.Mesh(geo,lm);
+    b.position.set(rr(-.9,.9)*s,(kind==='pine'?2+k*1.5:3.4+rr(0,1.5))*s,rr(-.9,.9)*s);
+    b.castShadow=true;g.add(b);
+  }
+  g.position.set(x,height(x,z),z);scene.add(g);
+}
+
+// the fields: a loose grid with wobble, so no two look alike
+const fields=[];
+for(let gx=-560;gx<560;gx+=95){
+  for(let gz=-560;gz<560;gz+=95){
+    const cx=gx+rr(-12,12),cz=gz+rr(-12,12);
+    if(Math.hypot(cx,cz)<FLAT_R+10)continue;
+    const w=rr(62,86),d=rr(62,86),rot=rr(-.35,.35);
+    if(nearLane(cx,cz,38))continue;
+    fieldPatch(cx,cz,w,d,rot,pick(fieldMats));
+    fields.push({cx,cz,w,d,rot});
+    const c=Math.cos(rot),s=Math.sin(rot);
+    const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[cx+a*w/2*c-b*d/2*s,cz+a*w/2*s+b*d/2*c]);
+    const kind=rnd()<.4?'wall':'hedge';
+    for(let k=0;k<4;k++){
+      const a=corners[k],b=corners[(k+1)%4];
+      boundary(a[0],a[1],b[0],b[1],kind);
+    }
+    // lone tree in some fields, small copse in others
+    if(rnd()<.5)tree(cx+rr(-w/3,w/3),cz+rr(-d/3,d/3),rr(1.2,1.9),pick(['oak','birch','oak']));
+    if(rnd()<.25){for(let k=0;k<5;k++)tree(cx+rr(-20,20),cz+rr(-20,20),rr(1,1.6),pick(['pine','oak','birch']))}
+  }
+}
+// extra trees along lanes
+for(const c of laneCurves){
+  for(let i=0;i<=40;i++){
+    if(rnd()<.55){
+      const p=c.getPoint(i/40),d=c.getTangent(i/40),side=rnd()<.5?-1:1;
+      tree(p.x-d.z*side*8,p.z+d.x*side*8,rr(1.1,1.8),pick(['oak','oak','birch']));
+    }
+  }
+}
+// sheep: simple but readable
+const fleece=new THREE.MeshStandardMaterial({color:0xeee8d8,roughness:1});
+const faceMat=new THREE.MeshStandardMaterial({color:0x2a2420,roughness:.9});
+function sheep(x,z){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.SphereGeometry(.8,10,8),fleece);body.scale.set(1.3,.9,1);body.position.y=1;body.castShadow=true;g.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.3,8,6),faceMat);head.position.set(1.0,1.15,0);g.add(head);
+  for(const a of [-1,1])for(const b of [-1,1]){
+    const l=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,.7,5),faceMat);l.position.set(a*.5,.35,b*.3);g.add(l);
+  }
+  g.position.set(x,height(x,z),z);g.rotation.y=rr(0,6.28);scene.add(g);
+}
+for(const f of fields.slice(0,18)){
+  if(rnd()<.6)for(let k=0;k<rr(3,7);k++)sheep(f.cx+rr(-f.w/3,f.w/3),f.cz+rr(-f.d/3,f.d/3));
+}
+
+// the flat ground in the middle stays free for the town, villages and cottage
+const clearing=new THREE.Mesh(new THREE.CircleGeometry(FLAT_R,64),new THREE.MeshStandardMaterial({map:grassTex(95,45,36,[18,18]),roughness:1}));
+clearing.rotation.x=-Math.PI/2;clearing.position.y=.04;clearing.receiveShadow=true;scene.add(clearing);
+
+// STEP 2 goes here: shops, villages, cottage and grounds
+
+renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera)});
+</script>
+</body>
+</html>
